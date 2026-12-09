@@ -12,7 +12,7 @@ A small Hex library: a [PromEx](https://github.com/akoutmos/prom_ex) plugin that
 mix deps.get
 mix compile                  # warnings_as_errors: true — any warning fails the build
 mix format                   # uses the Styler plugin, so it rewrites code beyond whitespace
-mix test                     # ~4 s: the end-to-end tests wait for Poolex's 1 s metrics poller
+mix test                     # a few seconds: the end-to-end tests wait for Poolex's 1 s metrics poller
 mix test path/to/file_test.exs:LINE   # run a single test
 mix check                    # ex_check: compiler, format, credo, dialyzer, doctor, ex_doc, ex_unit
 mix credo --strict
@@ -32,7 +32,7 @@ Code has to compile on the oldest version in that matrix. Extend the matrix with
 
 - `test/support/test_prom_ex.ex` defines `Poolex.PromEx.TestPromEx`, a PromEx module with `plugins: [Poolex.PromEx]`. `mix.exs` adds `test/support` to `elixirc_paths` only in the test env. With no app config, PromEx starts only the metrics collector: the metrics server and Grafana default to `:disabled`.
 - The end-to-end tests start a real Poolex pool with `pool_size_metrics: true` and read `PromEx.get_metrics/1`. Poolex emits the event once a second, so `await_metrics!/2` re-scrapes until the values match or a 5 s deadline passes. Don't replace it with a fixed `Process.sleep`, and don't call `Poolex.Private.*` to force the event: that is Poolex's private API.
-- The tests hold workers busy through `Poolex.run/3`: `checkout!/1` starts a Task whose `run/3` function reports the checkout to the test process and waits for `:release`, and `checkin!/1` sends `:release` and awaits the Task. Don't switch to `Poolex.acquire/2` / `release/2`. They appeared only in poolex 1.5.0, and CI also runs the tests on poolex 1.4.0 (see below). In both 1.4.0 and 1.6.5, `run/3` takes a single option, `checkout_timeout`.
+- The tests hold workers busy through `Poolex.run/3`: `checkout!/1` starts a Task whose `run/3` function reports the checkout to the test process and waits for `:release`, and `checkin!/1` sends `:release` and awaits the Task. Don't switch to `Poolex.acquire/2` / `release/2`. They appeared only in poolex 1.5.0, and CI also runs the tests on poolex 1.4.0 (the `minimum-poolex` job in the CI section above). In both 1.4.0 and 1.6.5, `run/3` takes a single option, `checkout_timeout`.
 - Despite its name, `poolex_is_max_overflowed` is 1 whenever the pool has at least one overflow worker (`overflow > 0` in Poolex), not only when `max_overflow` is reached. A test with `max_overflow: 2` pins this down.
 - The test module is `async: false`: every test starts the same named PromEx supervisor, and PromEx attaches global telemetry handlers.
 - Give each pool in the tests a unique `pool_id`. It names the pool process, Poolex's `:"<pool_id>_metrics_poller"` and the `pool_id` label.
