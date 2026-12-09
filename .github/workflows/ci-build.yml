@@ -41,6 +41,14 @@ jobs:
         run: mix deps.get --only prod
       - name: Compile
         run: MIX_ENV=prod mix compile
+      # Tests run on every pair, so the plugin is checked against a real
+      # Poolex pool and PromEx scrape on the oldest supported versions too.
+      - name: Fetch test dependencies
+        run: mix deps.get --only test
+      - name: Run tests
+        run: mix test
+        env:
+          MIX_ENV: test
   static-analysis:
     runs-on: ubuntu-latest
     name: Static analysis

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tests: the structure of `event_metrics/1`, plus end-to-end tests that start a real Poolex pool with `pool_size_metrics: true` and check the busy, idle and overflow metrics, with one series per pool, in the `PromEx.get_metrics/1` output.
+- CI runs `mix test` on every Elixir/OTP pair of the build matrix, starting from Elixir 1.17 / Erlang/OTP 25.
+
 ### Changed
 
 - Updated locked dependency versions, including `plug` 1.20.4 with the fix for [CVE-2026-120287](https://osv.dev/vulnerability/EEF-CVE-2026-120287), `telemetry` 1.4.3, transitive dependencies of `prom_ex` and development tools (`dialyxir` 1.4.9, `ex_doc` 0.40.5). Version requirements in `mix.exs` are unchanged.
