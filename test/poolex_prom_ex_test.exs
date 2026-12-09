@@ -57,7 +57,7 @@ defmodule Poolex.PromExTest do
         poolex_is_max_overflowed: 0
       )
 
-      {:ok, worker} = Poolex.acquire(pool_id)
+      worker = checkout!(pool_id)
 
       scrape =
         await_metrics!(pool_id,
@@ -71,7 +71,7 @@ defmodule Poolex.PromExTest do
       assert scrape =~ ~s(# TYPE poolex_busy_workers_count gauge\n)
       assert scrape =~ ~s(\npoolex_busy_workers_count{pool_id="e2e_pool"} 1\n)
 
-      Poolex.release(pool_id, worker)
+      checkin!(worker)
 
       await_metrics!(pool_id, poolex_idle_workers_count: 2, poolex_busy_workers_count: 0)
     end
@@ -81,8 +81,8 @@ defmodule Poolex.PromExTest do
 
       await_metrics!(pool_id, poolex_is_max_overflowed: 0)
 
-      {:ok, worker} = Poolex.acquire(pool_id)
-      {:ok, overflow_worker} = Poolex.acquire(pool_id)
+      worker = checkout!(pool_id)
+      overflow_worker = checkout!(pool_id)
 
       await_metrics!(pool_id,
         poolex_idle_workers_count: 0,
@@ -90,8 +90,8 @@ defmodule Poolex.PromExTest do
         poolex_is_max_overflowed: 1
       )
 
-      Poolex.release(pool_id, worker)
-      Poolex.release(pool_id, overflow_worker)
+      checkin!(worker)
+      checkin!(overflow_worker)
 
       await_metrics!(pool_id,
         poolex_idle_workers_count: 1,
@@ -110,8 +110,8 @@ defmodule Poolex.PromExTest do
       await_metrics!(pool_id, poolex_is_max_overflowed: 0)
 
       # One base worker and one of two allowed overflow workers.
-      {:ok, _worker} = Poolex.acquire(pool_id)
-      {:ok, _overflow_worker} = Poolex.acquire(pool_id)
+      worker = checkout!(pool_id)
+      overflow_worker = checkout!(pool_id)
 
       await_metrics!(pool_id,
         poolex_idle_workers_count: 0,
@@ -120,20 +120,22 @@ defmodule Poolex.PromExTest do
       )
 
       # max_overflow is reached now, and the value stays the same.
-      {:ok, _second_overflow_worker} = Poolex.acquire(pool_id)
+      second_overflow_worker = checkout!(pool_id)
 
       await_metrics!(pool_id,
         poolex_idle_workers_count: 0,
         poolex_busy_workers_count: 3,
         poolex_is_max_overflowed: 1
       )
+
+      Enum.each([worker, overflow_worker, second_overflow_worker], &checkin!/1)
     end
 
     test "keeps separate series for different pools" do
       small_pool = start_pool!(:small_pool, workers_count: 1)
       big_pool = start_pool!(:big_pool, workers_count: 3)
 
-      {:ok, _worker} = Poolex.acquire(big_pool)
+      worker = checkout!(big_pool)
 
       await_metrics!(small_pool, poolex_idle_workers_count: 1, poolex_busy_workers_count: 0)
       scrape = await_metrics!(big_pool, poolex_idle_workers_count: 2, poolex_busy_workers_count: 1)
@@ -145,6 +147,8 @@ defmodule Poolex.PromExTest do
         assert scrape |> series(metric) |> Enum.map(&elem(&1, 0)) |> Enum.sort() == ["big_pool", "small_pool"]
         assert scrape |> sample_lines(metric) |> length() == 2
       end
+
+      checkin!(worker)
     end
   end
 
@@ -154,6 +158,37 @@ defmodule Poolex.PromExTest do
     )
 
     pool_id
+  end
+
+  # Holds a worker of `pool_id` busy until checkin!/1. Uses Poolex.run/3
+  # rather than Poolex.acquire/2, because acquire/release appeared only in
+  # poolex 1.5.0 and CI also runs these tests on the minimum, poolex 1.4.0.
+  # run/3 keeps the worker busy while the function runs, so the function
+  # reports the checkout and then waits for :release.
+  defp checkout!(pool_id) do
+    test_pid = self()
+
+    task =
+      Task.async(fn ->
+        Poolex.run(pool_id, fn worker ->
+          send(test_pid, {:checked_out, self(), worker})
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    task_pid = task.pid
+    assert_receive {:checked_out, ^task_pid, _worker}, @await_timeout
+    task
+  end
+
+  # Ends the Poolex.run/3 call started by checkout!/1, which returns the
+  # worker to the pool.
+  defp checkin!(%Task{} = task) do
+    send(task.pid, :release)
+    assert {:ok, :ok} = Task.await(task, @await_timeout)
   end
 
   # Scrapes PromEx until every metric in `expected` has the given value for

@@ -49,6 +49,38 @@ jobs:
         run: mix test
         env:
           MIX_ENV: test
+  # mix.exs allows poolex ~> 1.4, but mix.lock pins a newer release, so the
+  # build job never sees the minimum. This job runs the tests on poolex 1.4.0
+  # with the oldest matrix pair. The pin exists only inside the job and is
+  # never committed.
+  minimum-poolex:
+    runs-on: ubuntu-22.04
+    name: Minimum poolex 1.4.0 / OTP 25 / Elixir 1.17
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "25"
+          elixir-version: "1.17"
+      # Fails if the requirement in mix.exs has changed and sed replaced
+      # nothing, instead of silently testing the locked version.
+      - name: Pin poolex to 1.4.0
+        run: |
+          sed -i 's/{:poolex, "~> 1.4"}/{:poolex, "== 1.4.0"}/' mix.exs
+          grep -F '{:poolex, "== 1.4.0"}' mix.exs
+      - name: Fetch test dependencies
+        run: |
+          mix deps.unlock poolex
+          mix deps.get --only test
+          mix deps.compile
+      - name: Check the resolved poolex version
+        run: |
+          mix deps | grep -A2 '^\* poolex '
+          grep -F '"poolex": {:hex, :poolex, "1.4.0"' mix.lock
+      - name: Run tests
+        run: mix test
   static-analysis:
     runs-on: ubuntu-latest
     name: Static analysis
