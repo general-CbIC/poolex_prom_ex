@@ -100,6 +100,35 @@ defmodule Poolex.PromExTest do
       )
     end
 
+    test "poolex_is_max_overflowed is 1 as soon as one overflow worker is busy, not only at max_overflow" do
+      # Despite its name, poolex_is_max_overflowed does not mean "max_overflow
+      # is reached". Poolex reports `overflowed: 1` whenever the pool has at
+      # least one overflow worker (overflow > 0) and 0 otherwise. The metric
+      # name is kept as is for compatibility with existing dashboards.
+      pool_id = start_pool!(:overflow_2_pool, workers_count: 1, max_overflow: 2)
+
+      await_metrics!(pool_id, poolex_is_max_overflowed: 0)
+
+      # One base worker and one of two allowed overflow workers.
+      {:ok, _worker} = Poolex.acquire(pool_id)
+      {:ok, _overflow_worker} = Poolex.acquire(pool_id)
+
+      await_metrics!(pool_id,
+        poolex_idle_workers_count: 0,
+        poolex_busy_workers_count: 2,
+        poolex_is_max_overflowed: 1
+      )
+
+      # max_overflow is reached now, and the value stays the same.
+      {:ok, _second_overflow_worker} = Poolex.acquire(pool_id)
+
+      await_metrics!(pool_id,
+        poolex_idle_workers_count: 0,
+        poolex_busy_workers_count: 3,
+        poolex_is_max_overflowed: 1
+      )
+    end
+
     test "keeps separate series for different pools" do
       small_pool = start_pool!(:small_pool, workers_count: 1)
       big_pool = start_pool!(:big_pool, workers_count: 3)
@@ -109,9 +138,12 @@ defmodule Poolex.PromExTest do
       await_metrics!(small_pool, poolex_idle_workers_count: 1, poolex_busy_workers_count: 0)
       scrape = await_metrics!(big_pool, poolex_idle_workers_count: 2, poolex_busy_workers_count: 1)
 
-      # Each metric has exactly one series per pool and nothing else.
+      # Each metric has exactly one series per pool and nothing else. Compare
+      # lists, not map keys, so a duplicated pool_id series is not collapsed,
+      # and count every sample line of the metric, whatever its labels.
       for metric <- @metrics do
-        assert scrape |> series(metric) |> Map.keys() |> Enum.sort() == ["big_pool", "small_pool"]
+        assert scrape |> series(metric) |> Enum.map(&elem(&1, 0)) |> Enum.sort() == ["big_pool", "small_pool"]
+        assert scrape |> sample_lines(metric) |> length() == 2
       end
     end
   end
@@ -133,7 +165,11 @@ defmodule Poolex.PromExTest do
 
   defp do_await_metrics!(pool_label, expected, deadline) do
     scrape = PromEx.get_metrics(@prom_ex)
-    actual = Map.new(expected, fn {metric, _value} -> {metric, scrape |> series(metric) |> Map.get(pool_label)} end)
+
+    actual =
+      Map.new(expected, fn {metric, _value} ->
+        {metric, scrape |> series(metric) |> List.keyfind(pool_label, 0, {nil, nil}) |> elem(1)}
+      end)
 
     cond do
       actual == expected ->
@@ -154,11 +190,19 @@ defmodule Poolex.PromExTest do
     end
   end
 
-  # Parses the Prometheus text output into %{pool_id_label => integer_value}
-  # for one metric.
+  # Parses the Prometheus text output into [{pool_id_label, integer_value}]
+  # for one metric, in scrape order. A list rather than a map, so duplicated
+  # series stay visible.
   defp series(scrape, metric) when is_binary(scrape) do
     ~r/^#{metric}\{pool_id="([^"]*)"\} (\S+)$/m
     |> Regex.scan(scrape, capture: :all_but_first)
-    |> Map.new(fn [pool_label, value] -> {pool_label, String.to_integer(value)} end)
+    |> Enum.map(fn [pool_label, value] -> {pool_label, String.to_integer(value)} end)
+  end
+
+  # All sample lines of one metric, with any labels or none (comments excluded).
+  defp sample_lines(scrape, metric) when is_binary(scrape) do
+    scrape
+    |> String.split("\n")
+    |> Enum.filter(&String.match?(&1, ~r/^#{metric}[{ ]/))
   end
 end
