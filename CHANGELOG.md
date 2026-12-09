@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated locked dependency versions, including `plug` 1.20.4 with the fix for [CVE-2026-120287](https://osv.dev/vulnerability/EEF-CVE-2026-120287), `telemetry` 1.4.3, transitive dependencies of `prom_ex` and development tools (`dialyxir` 1.4.9, `ex_doc` 0.40.5). Version requirements in `mix.exs` are unchanged.
+- Bumped the development toolchain in `.tool-versions` to Elixir 1.20.5 / Erlang/OTP 29.2. The static analysis job on CI now takes its Elixir/OTP versions from `.tool-versions`.
+- CI builds on Elixir 1.17 / Erlang/OTP 25 again, the minimum documented in the README.
+
 ## [1.1.0] - 2025-07-01
 
 ### Added
