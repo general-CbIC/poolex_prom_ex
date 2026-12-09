@@ -31,6 +31,7 @@ Code has to compile on the oldest version in that matrix. Extend the matrix with
 
 - `test/support/test_prom_ex.ex` defines `Poolex.PromEx.TestPromEx`, a PromEx module with `plugins: [Poolex.PromEx]`. `mix.exs` adds `test/support` to `elixirc_paths` only in the test env. With no app config, PromEx starts only the metrics collector: the metrics server and Grafana default to `:disabled`.
 - The end-to-end tests start a real Poolex pool with `pool_size_metrics: true` and read `PromEx.get_metrics/1`. Poolex emits the event once a second, so `await_metrics!/2` re-scrapes until the values match or a 5 s deadline passes. Don't replace it with a fixed `Process.sleep`, and don't call `Poolex.Private.*` to force the event: that is Poolex's private API.
+- The tests check workers out with `Poolex.acquire/2` and `Poolex.release/2`, which appeared in poolex 1.5.0. They run against the locked poolex. `mix.exs` still allows `~> 1.4`, and that requirement must not be raised because of the tests.
 - The test module is `async: false`: every test starts the same named PromEx supervisor, and PromEx attaches global telemetry handlers.
 - Give each pool in the tests a unique `pool_id`. It names the pool process, Poolex's `:"<pool_id>_metrics_poller"` and the `pool_id` label.
 - The scrape comes from PromEx's default storage adapter, `PromEx.Storage.Core` (`telemetry_metrics_prometheus_core`), not `peep`. The adapter is picked at compile time of the `use PromEx` module from `config :prom_ex, :storage_adapter`.
