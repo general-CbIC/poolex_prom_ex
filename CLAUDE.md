@@ -12,7 +12,7 @@ A small Hex library: a [PromEx](https://github.com/akoutmos/prom_ex) plugin that
 mix deps.get
 mix compile                  # warnings_as_errors: true — any warning fails the build
 mix format                   # uses the Styler plugin, so it rewrites code beyond whitespace
-mix test                     # test/poolex_prom_ex_test.exs is currently an empty placeholder
+mix test                     # a few seconds: the end-to-end tests wait for Poolex's 1 s metrics poller
 mix test path/to/file_test.exs:LINE   # run a single test
 mix check                    # ex_check: compiler, format, credo, dialyzer, doctor, ex_doc, ex_unit
 mix credo --strict
@@ -21,11 +21,23 @@ mix dialyzer
 
 The dev tools (credo, dialyxir, doctor, ex_check, ex_doc, styler) are `only: [:dev]`. Run them in the default dev env, not under `MIX_ENV=test`. `.check.exs` turns off sobelow, mix_audit and gettext.
 
-CI (`.github/workflows/ci-build.yml`) runs two jobs:
-- `MIX_ENV=prod mix compile` with only prod deps, across an OTP/Elixir matrix that starts at Elixir 1.17 / OTP 25. This job is pinned to `ubuntu-22.04`: `erlef/setup-beam` installs OTP from builds.hex.pm, which has no OTP 25 builds for `ubuntu-latest` (26.04). Don't move it to `ubuntu-latest`. If 22.04 is retired, use `ubuntu-24.04`, which still has OTP 25.
+CI (`.github/workflows/ci-build.yml`) runs three jobs:
+- `MIX_ENV=prod mix compile` with only prod deps, then `mix test` with test deps, across an OTP/Elixir matrix that starts at Elixir 1.17 / OTP 25. This job is pinned to `ubuntu-22.04`: `erlef/setup-beam` installs OTP from builds.hex.pm, which has no OTP 25 builds for `ubuntu-latest` (26.04). Don't move it to `ubuntu-latest`. If 22.04 is retired, use `ubuntu-24.04`, which still has OTP 25.
+- `minimum-poolex`: the tests on poolex 1.4.0, the minimum allowed by `poolex ~> 1.4`, with the oldest pair (Elixir 1.17 / OTP 25, `ubuntu-22.04`). `mix.lock` pins a newer poolex, so the matrix never sees the minimum. The job rewrites the requirement in its own checkout with `sed` to `{:poolex, "== 1.4.0"}`, then runs `mix deps.unlock poolex` and `mix deps.get --only test`. A `grep` after the `sed` fails the job if nothing was replaced, and the job checks that `mix.lock` resolved to 1.4.0. The pin is never committed. If the requirement in `mix.exs` changes, update the `sed` pattern and the version in this job together. To repeat it locally, run the same steps on a copy of the repo, not in the worktree.
 - `mix check` on `ubuntu-latest`, with the exact Elixir/OTP from `.tool-versions` (`version-file` + `version-type: strict`). The dialyzer PLT cache key and `restore-keys` include the hash of `.tool-versions`, because dialyxir puts the OTP/Elixir versions into PLT file names.
 
 Code has to compile on the oldest version in that matrix. Extend the matrix with new Elixir/OTP versions instead of replacing old ones. PRs target `develop` from `feature/<name>` branches. `main` is the release branch.
+
+## Tests
+
+- `test/support/test_prom_ex.ex` defines `Poolex.PromEx.TestPromEx`, a PromEx module with `plugins: [Poolex.PromEx]`. `mix.exs` adds `test/support` to `elixirc_paths` only in the test env. With no app config, PromEx starts only the metrics collector: the metrics server and Grafana default to `:disabled`.
+- The end-to-end tests start a real Poolex pool with `pool_size_metrics: true` and read `PromEx.get_metrics/1`. Poolex emits the event once a second, so `await_metrics!/2` re-scrapes until the values match or a 5 s deadline passes. Don't replace it with a fixed `Process.sleep`, and don't call `Poolex.Private.*` to force the event: that is Poolex's private API.
+- The tests hold workers busy through `Poolex.run/3`: `checkout!/1` starts a Task whose `run/3` function reports the checkout to the test process and waits for `:release`, and `checkin!/1` sends `:release` and awaits the Task. Don't switch to `Poolex.acquire/2` / `release/2`. They appeared only in poolex 1.5.0, and CI also runs the tests on poolex 1.4.0 (the `minimum-poolex` job in the CI section above). In both 1.4.0 and 1.6.5, `run/3` takes a single option, `checkout_timeout`.
+- Despite its name, `poolex_is_max_overflowed` is 1 whenever the pool has at least one overflow worker (`overflow > 0` in Poolex), not only when `max_overflow` is reached. A test with `max_overflow: 2` pins this down.
+- The test module is `async: false`: every test starts the same named PromEx supervisor, and PromEx attaches global telemetry handlers.
+- Give each pool in the tests a unique `pool_id`. It names the pool process, Poolex's `:"<pool_id>_metrics_poller"` and the `pool_id` label.
+- The scrape comes from PromEx's default storage adapter, `PromEx.Storage.Core` (`telemetry_metrics_prometheus_core`), not `peep`. The adapter is picked at compile time of the `use PromEx` module from `config :prom_ex, :storage_adapter`.
+- To check stability after changing a test: `mix test --repeat-until-failure 50`.
 
 ## Updating dependencies
 
