@@ -44,6 +44,7 @@ Code has to compile on the oldest version in that matrix. Extend the matrix with
 This is a library, so `mix.lock` is not shipped to users: lock updates only change what dev and CI run against.
 
 - `mix hex.outdated --all` (includes transitive deps), then `mix deps.update --all`. Check `mix hex.audit` before and after: security advisories take priority.
+- `mix.lock` is shared by the whole CI matrix, so don't lock a version whose `elixir:` requirement excludes Elixir 1.17. Mix only warns about it (`the dependency ... requires Elixir`) and CI stays green. For this reason `octo_fetch` (transitive, via `prom_ex`) stays on 0.5.0: 0.6.0 requires Elixir 1.19. `mix deps.update --all` pulls it in, so restore its line in `mix.lock` afterwards.
 - Keep requirements in `mix.exs` loose (`poolex ~> 1.4`, `plug ~> 1.16`, `prom_ex ~> 1.0`). Narrow one only for a reason (a new API the code uses, a security fix) and write that reason in `CHANGELOG.md`.
 - Don't raise the minimum Elixir/OTP as a side effect of an update.
 - Verify with `mix check --no-retry` and `mix docs --warnings-as-errors`, and compile with prod deps on the oldest matrix pair (Elixir 1.17 / OTP 25).
